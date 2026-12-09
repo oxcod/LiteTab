@@ -14,7 +14,7 @@ final class SwitcherController: HotkeyTapDelegate {
     private var showTimer: Timer?
     private var sessionID: UInt64 = 0
     private var warmWorkItem: DispatchWorkItem?
-    private var activationObserver: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
 
     init() {
         panel.onHoverIndex = { [weak self] idx in
@@ -28,7 +28,9 @@ final class SwitcherController: HotkeyTapDelegate {
             self.commit()
         }
 
-        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        let nc = NSWorkspace.shared.notificationCenter
+
+        let actObs = nc.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
@@ -41,6 +43,40 @@ final class SwitcherController: HotkeyTapDelegate {
                 self?.scheduleCacheWarm(for: pid)
             }
         }
+
+        let launchObs = nc.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            let pid = app.processIdentifier
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                Task { @MainActor [weak self] in
+                    self?.windowList.refreshAXIndex(pids: [pid])
+                }
+            }
+        }
+
+        let termObs = nc.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            let pid = app.processIdentifier
+            Task { @MainActor [weak self] in
+                self?.windowList.removeApp(pid: pid)
+            }
+        }
+
+        workspaceObservers = [actObs, launchObs, termObs]
+
+        windowList.refreshAXIndex()
     }
 
     private func scheduleCacheWarm(for pid: pid_t) {
@@ -48,13 +84,18 @@ final class SwitcherController: HotkeyTapDelegate {
         let item = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self = self, !self.isActive else { return }
-                let wins = Array(self.windowList.fastSnapshot(filterPID: pid).prefix(3))
-                guard !wins.isEmpty else { return }
-                self.thumbnailService.warmCache(
-                    windows: wins,
-                    maxPointSize: self.panel.currentThumbPointSize,
-                    scale: NSScreen.main?.backingScaleFactor ?? 2.0
-                )
+                self.windowList.refreshAXIndex(pids: [pid]) { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard let self = self, !self.isActive else { return }
+                        let wins = Array(self.windowList.snapshot(filterPID: pid).filter { $0.isOnScreen }.prefix(3))
+                        guard !wins.isEmpty else { return }
+                        self.thumbnailService.warmCache(
+                            windows: wins,
+                            maxPointSize: self.panel.currentThumbPointSize,
+                            scale: NSScreen.main?.backingScaleFactor ?? 2.0
+                        )
+                    }
+                }
             }
         }
         warmWorkItem = item
@@ -69,7 +110,7 @@ final class SwitcherController: HotkeyTapDelegate {
             ? NSWorkspace.shared.frontmostApplication?.processIdentifier
             : nil
 
-        let snapshot = windowList.fastSnapshot(filterPID: filterPID)
+        let snapshot = windowList.snapshot(filterPID: filterPID)
         guard !snapshot.isEmpty else {
             return
         }
@@ -96,19 +137,42 @@ final class SwitcherController: HotkeyTapDelegate {
             }
         )
 
-        let existingIDs = Set(windows.map { $0.id })
-        windowList.slowScan(existingIDs: existingIDs, filterPID: filterPID) { [weak self] extras in
-            guard let self = self, self.isActive, self.sessionID == currentSession, !extras.isEmpty else {
-                return
-            }
-            self.windows.append(contentsOf: extras)
-            self.panel.configure(
-                windows: self.windows,
-                selectedIndex: self.selectedIndex,
-                cachedImage: { [weak self] wid in
-                    self?.thumbnailService.cachedImage(for: wid)
+        windowList.refreshAXIndex { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self = self, self.isActive, self.sessionID == currentSession else { return }
+                let updated = self.windowList.snapshot(filterPID: filterPID)
+                guard !updated.isEmpty else { return }
+                let oldIDs = self.windows.map { $0.id }
+                let newIDs = updated.map { $0.id }
+                guard oldIDs != newIDs else { return }
+
+                let selectedID: CGWindowID? = (self.selectedIndex >= 0 && self.selectedIndex < self.windows.count)
+                    ? self.windows[self.selectedIndex].id
+                    : nil
+                self.windows = updated
+                if let sid = selectedID, let idx = updated.firstIndex(where: { $0.id == sid }) {
+                    self.selectedIndex = idx
+                } else {
+                    self.selectedIndex = min(self.selectedIndex, updated.count - 1)
                 }
-            )
+
+                self.panel.configure(
+                    windows: self.windows,
+                    selectedIndex: self.selectedIndex,
+                    cachedImage: { [weak self] wid in
+                        self?.thumbnailService.cachedImage(for: wid)
+                    }
+                )
+                self.thumbnailService.refresh(
+                    windows: self.windows,
+                    maxPointSize: self.panel.currentThumbPointSize,
+                    scale: self.panel.currentBackingScale,
+                    onImage: { [weak self] wid, img in
+                        guard let self = self, self.isActive, self.sessionID == currentSession else { return }
+                        self.panel.updateThumbnail(windowID: wid, image: img)
+                    }
+                )
+            }
         }
 
         showTimer?.invalidate()

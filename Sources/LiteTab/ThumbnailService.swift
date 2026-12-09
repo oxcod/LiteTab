@@ -76,7 +76,7 @@ final class ThumbnailService {
         currentTask?.cancel()
 
         let capturableIDs = windows
-            .filter { !$0.isMinimized && !$0.isHidden }
+            .filter { !$0.isMinimized && !$0.isHidden && $0.isOnScreen }
             .map { $0.id }
 
         guard !capturableIDs.isEmpty else {
@@ -107,7 +107,7 @@ final class ThumbnailService {
         warmTask?.cancel()
 
         let capturableIDs = windows
-            .filter { !$0.isMinimized && !$0.isHidden }
+            .filter { !$0.isMinimized && !$0.isHidden && $0.isOnScreen }
             .map { $0.id }
 
         guard !capturableIDs.isEmpty else { return }

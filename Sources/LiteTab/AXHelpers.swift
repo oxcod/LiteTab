@@ -28,13 +28,17 @@ enum AXHelpers {
         return list
     }
 
-    static func copyTitle(of element: AXUIElement) -> String? {
+    static func copyString(_ element: AXUIElement, _ attribute: String) -> String? {
         var value: CFTypeRef?
-        let err = AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &value)
-        guard err == .success, let title = value as? String else {
+        let err = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        guard err == .success, let str = value as? String else {
             return nil
         }
-        return title
+        return str
+    }
+
+    static func copyTitle(of element: AXUIElement) -> String? {
+        copyString(element, kAXTitleAttribute)
     }
 
     static func isMinimized(_ element: AXUIElement) -> Bool {

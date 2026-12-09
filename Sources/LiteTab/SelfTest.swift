@@ -15,20 +15,19 @@ enum SelfTest {
         print("WindowActivator symbols: \(WindowActivator.shared.symbolDiagnostics)")
 
         let windowList = WindowList()
-        let t0 = CFAbsoluteTimeGetCurrent()
-        let fastWindows = windowList.fastSnapshot()
-        let fastMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-        print(String(format: "fastSnapshot: %d windows in %.2f ms", fastWindows.count, fastMs))
-
-        let existingIDs = Set(fastWindows.map { $0.id })
-        let tSlow = CFAbsoluteTimeGetCurrent()
-        let slowWindows: [WindowInfo] = await withCheckedContinuation { cont in
-            windowList.slowScan(existingIDs: existingIDs) { extras in
-                cont.resume(returning: extras)
+        let tAX = CFAbsoluteTimeGetCurrent()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            windowList.refreshAXIndex {
+                cont.resume()
             }
         }
-        let slowMs = (CFAbsoluteTimeGetCurrent() - tSlow) * 1000.0
-        print(String(format: "slowScan: %d extra (minimized/hidden) windows in %.2f ms", slowWindows.count, slowMs))
+        let axMs = (CFAbsoluteTimeGetCurrent() - tAX) * 1000.0
+        print(String(format: "refreshAXIndex: %d entries in %.2f ms", windowList.axIndex.count, axMs))
+
+        let tSnap = CFAbsoluteTimeGetCurrent()
+        let windows = windowList.snapshot()
+        let snapMs = (CFAbsoluteTimeGetCurrent() - tSnap) * 1000.0
+        print(String(format: "snapshot: %d windows in %.2f ms", windows.count, snapMs))
 
         let thumbService = ThumbnailService()
         var captured: [CGWindowID: CGImage] = [:]
@@ -36,7 +35,7 @@ enum SelfTest {
         let tCap = CFAbsoluteTimeGetCurrent()
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             thumbService.refresh(
-                windows: fastWindows,
+                windows: windows,
                 maxPointSize: CGSize(width: 230, height: 145),
                 scale: NSScreen.main?.backingScaleFactor ?? 2.0,
                 onImage: { wid, img in
@@ -51,23 +50,32 @@ enum SelfTest {
             )
         }
         let capMs = (CFAbsoluteTimeGetCurrent() - tCap) * 1000.0
-        print(String(format: "Thumbnail capture total: %d/%d captured (%d rejected) in %.2f ms", captured.count, fastWindows.count, rejected.count, capMs))
+        let capturableCount = windows.filter { !$0.isMinimized && !$0.isHidden && $0.isOnScreen }.count
+        print(String(format: "Thumbnail capture total: %d/%d capturable (%d rejected) in %.2f ms", captured.count, capturableCount, rejected.count, capMs))
 
         var blankCount = 0
-        for win in fastWindows {
+        for win in windows {
+            var flags: [String] = []
+            flags.append(win.isOnScreen ? "onScreen" : "offScreen")
+            if win.isMinimized { flags.append("min") }
+            if win.isHidden { flags.append("hidden") }
+            let flagStr = flags.joined(separator: ",")
+            let sizeStr = "\(Int(win.frame.width))x\(Int(win.frame.height))"
+
+            let status: String
             if let img = captured[win.id] {
                 let blank = isBlankImage(img)
                 if blank { blankCount += 1 }
-                print("  [wid=\(win.id)] \(win.appName) | \"\(win.title)\" -> \(img.width)x\(img.height) blank=\(blank)")
+                status = "\(img.width)x\(img.height) blank=\(blank)"
             } else if rejected.contains(win.id) {
-                print("  [wid=\(win.id)] \(win.appName) | \"\(win.title)\" -> TILTED/rejected (Stage Manager)")
+                status = "TILTED/rejected (Stage Manager)"
+            } else if !win.isOnScreen || win.isMinimized || win.isHidden {
+                status = "SKIPPED (off-screen/min/hidden)"
             } else {
-                print("  [wid=\(win.id)] \(win.appName) | \"\(win.title)\" -> FAILED")
+                status = "FAILED"
             }
-        }
-        for win in slowWindows {
-            let tag = win.isMinimized ? "minimized" : "hidden"
-            print("  [wid=\(win.id)] (\(tag)) \(win.appName) | \"\(win.title)\"")
+
+            print("  [wid=\(win.id)] \(win.appName) | \"\(win.title)\" (\(sizeStr)) [\(flagStr)] -> \(status)")
         }
 
         if let rssMB = currentRSSMB() {
