@@ -13,6 +13,8 @@ final class SwitcherController: HotkeyTapDelegate {
     private var selectedIndex: Int = 0
     private var showTimer: Timer?
     private var sessionID: UInt64 = 0
+    private var warmWorkItem: DispatchWorkItem?
+    private var activationObserver: NSObjectProtocol?
 
     init() {
         panel.onHoverIndex = { [weak self] idx in
@@ -25,6 +27,38 @@ final class SwitcherController: HotkeyTapDelegate {
             self.selectedIndex = idx
             self.commit()
         }
+
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            let pid = app.processIdentifier
+            Task { @MainActor [weak self] in
+                self?.scheduleCacheWarm(for: pid)
+            }
+        }
+    }
+
+    private func scheduleCacheWarm(for pid: pid_t) {
+        warmWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self = self, !self.isActive else { return }
+                let wins = Array(self.windowList.fastSnapshot(filterPID: pid).prefix(3))
+                guard !wins.isEmpty else { return }
+                self.thumbnailService.warmCache(
+                    windows: wins,
+                    maxPointSize: self.panel.currentThumbPointSize,
+                    scale: NSScreen.main?.backingScaleFactor ?? 2.0
+                )
+            }
+        }
+        warmWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: item)
     }
 
     func start(mode: SwitchMode, reverse: Bool) {

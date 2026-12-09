@@ -3,16 +3,24 @@ import CoreGraphics
 import QuartzCore
 
 final class TileView: NSView {
+    static let headerHeight: CGFloat = 24
+    static let footerHeight: CGFloat = 16
+    static let tilePadding: CGFloat = 10
+    static let headerGap: CGFloat = 6
+    static let footerGap: CGFloat = 4
+
     var index: Int = 0
     var windowID: CGWindowID = 0
     var onHover: ((Int) -> Void)?
     var onClick: ((Int) -> Void)?
 
     private let iconView = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: "")
+    private let appNameLabel = NSTextField(labelWithString: "")
     private let thumbContainer = NSView()
     private let thumbLayer = CALayer()
     private let fallbackIconView = NSImageView()
+    private let badgeIconView = NSImageView()
+    private let windowTitleLabel = NSTextField(labelWithString: "")
     private var trackingArea: NSTrackingArea?
 
     var isSelected: Bool = false {
@@ -28,17 +36,17 @@ final class TileView: NSView {
         iconView.imageScaling = .scaleProportionallyUpOrDown
         addSubview(iconView)
 
-        titleLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        titleLabel.textColor = .white
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.cell?.truncatesLastVisibleLine = true
-        addSubview(titleLabel)
+        appNameLabel.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        appNameLabel.textColor = .labelColor
+        appNameLabel.lineBreakMode = .byTruncatingTail
+        appNameLabel.maximumNumberOfLines = 1
+        appNameLabel.cell?.truncatesLastVisibleLine = true
+        addSubview(appNameLabel)
 
         thumbContainer.wantsLayer = true
         thumbContainer.layer?.cornerRadius = 6
         thumbContainer.layer?.masksToBounds = true
-        thumbContainer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+        thumbContainer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.08).cgColor
         addSubview(thumbContainer)
 
         thumbLayer.contentsGravity = .resizeAspect
@@ -47,6 +55,23 @@ final class TileView: NSView {
 
         fallbackIconView.imageScaling = .scaleProportionallyUpOrDown
         thumbContainer.addSubview(fallbackIconView)
+
+        badgeIconView.imageScaling = .scaleProportionallyUpOrDown
+        badgeIconView.wantsLayer = true
+        badgeIconView.layer?.shadowColor = NSColor.black.cgColor
+        badgeIconView.layer?.shadowOpacity = 0.35
+        badgeIconView.layer?.shadowRadius = 3
+        badgeIconView.layer?.shadowOffset = CGSize(width: 0, height: -1)
+        badgeIconView.isHidden = true
+        addSubview(badgeIconView)
+
+        windowTitleLabel.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        windowTitleLabel.textColor = .secondaryLabelColor
+        windowTitleLabel.alignment = .left
+        windowTitleLabel.lineBreakMode = .byTruncatingMiddle
+        windowTitleLabel.maximumNumberOfLines = 1
+        windowTitleLabel.cell?.truncatesLastVisibleLine = true
+        addSubview(windowTitleLabel)
     }
 
     required init?(coder: NSCoder) {
@@ -64,9 +89,11 @@ final class TileView: NSView {
         self.windowID = window.id
 
         iconView.image = window.icon
-        let prefix = window.isMinimized ? "[最小化] " : (window.isHidden ? "[隐藏] " : "")
-        titleLabel.stringValue = prefix + window.title
+        let suffix = window.isMinimized ? " · 已最小化" : (window.isHidden ? " · 已隐藏" : "")
+        appNameLabel.stringValue = window.appName + suffix
         fallbackIconView.image = window.icon
+        badgeIconView.image = window.icon
+        windowTitleLabel.stringValue = (window.title == window.appName) ? "" : window.title
 
         alphaValue = (window.isMinimized || window.isHidden) ? 0.65 : 1.0
 
@@ -81,16 +108,18 @@ final class TileView: NSView {
         thumbLayer.contentsScale = backingScale
         thumbLayer.contents = image
         CATransaction.commit()
-        fallbackIconView.isHidden = (image != nil)
+        let hasThumb = (image != nil)
+        fallbackIconView.isHidden = hasThumb
+        badgeIconView.isHidden = !hasThumb
     }
 
     private func updateSelectionAppearance() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if isSelected {
-            layer?.backgroundColor = NSColor.white.withAlphaComponent(0.16).cgColor
+            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
             layer?.borderColor = NSColor.controlAccentColor.cgColor
-            layer?.borderWidth = 2.0
+            layer?.borderWidth = 2.5
         } else {
             layer?.backgroundColor = NSColor.clear.cgColor
             layer?.borderColor = NSColor.clear.cgColor
@@ -102,31 +131,45 @@ final class TileView: NSView {
     override func layout() {
         super.layout()
 
-        let pad: CGFloat = max(6, min(10, bounds.width * 0.04))
-        let headerH: CGFloat = max(16, min(22, bounds.height * 0.14))
-        let iconSize: CGFloat = min(16, headerH - 2)
-        let topY = bounds.height - pad - headerH
+        let pad = Self.tilePadding
+        let headerH = Self.headerHeight
+        let footerH = Self.footerHeight
+        let iconSize: CGFloat = 22
+        let contentW = max(0, bounds.width - pad * 2)
 
+        // Header at top
+        let headerY = bounds.height - pad - headerH
         iconView.frame = NSRect(
             x: pad,
-            y: topY + (headerH - iconSize) / 2,
+            y: headerY + (headerH - iconSize) / 2,
             width: iconSize,
             height: iconSize
         )
 
         let titleX = pad + iconSize + 6
-        titleLabel.frame = NSRect(
+        appNameLabel.frame = NSRect(
             x: titleX,
-            y: topY + (headerH - 16) / 2,
+            y: headerY + (headerH - 17) / 2,
             width: max(0, bounds.width - titleX - pad),
-            height: 16
+            height: 17
         )
 
-        let thumbH = max(0, topY - pad - 6)
-        thumbContainer.frame = NSRect(
+        // Footer at bottom
+        windowTitleLabel.frame = NSRect(
             x: pad,
             y: pad,
-            width: max(0, bounds.width - pad * 2),
+            width: contentW,
+            height: footerH
+        )
+
+        // Thumbnail in the middle
+        let thumbY = pad + footerH + Self.footerGap
+        let thumbTop = headerY - Self.headerGap
+        let thumbH = max(0, thumbTop - thumbY)
+        thumbContainer.frame = NSRect(
+            x: pad,
+            y: thumbY,
+            width: contentW,
             height: thumbH
         )
 
@@ -141,6 +184,14 @@ final class TileView: NSView {
             y: (thumbContainer.bounds.height - fallbackSize) / 2,
             width: fallbackSize,
             height: fallbackSize
+        )
+
+        let badgeSize: CGFloat = min(36, min(thumbContainer.bounds.width, thumbContainer.bounds.height) * 0.45)
+        badgeIconView.frame = NSRect(
+            x: thumbContainer.frame.maxX - badgeSize - 6,
+            y: thumbContainer.frame.minY + 6,
+            width: badgeSize,
+            height: badgeSize
         )
     }
 
@@ -170,8 +221,9 @@ final class TileView: NSView {
 
 final class SwitcherPanel: NSPanel {
     private static let baseThumbSize = CGSize(width: 230, height: 145)
-    private static let baseTitleHeight: CGFloat = 22
-    private static let baseTilePadding: CGFloat = 10
+    private static let baseTitleHeight: CGFloat = TileView.headerHeight
+    private static let baseFooterHeight: CGFloat = TileView.footerHeight
+    private static let baseTilePadding: CGFloat = TileView.tilePadding
     private static let baseTileSpacing: CGFloat = 8
     private static let outerPadding: CGFloat = 16
 
@@ -260,8 +312,11 @@ final class SwitcherPanel: NSPanel {
         let maxPanelW = visibleFrame.width * 0.90
         let maxPanelH = visibleFrame.height * 0.80
 
-        let baseTileW = Self.baseThumbSize.width + Self.baseTilePadding * 2
-        let baseTileH = Self.baseThumbSize.height + Self.baseTitleHeight + Self.baseTilePadding * 2 + 6
+        let chromeH = Self.baseTilePadding * 2 + Self.baseTitleHeight + TileView.headerGap + TileView.footerGap + Self.baseFooterHeight
+        let chromeW = Self.baseTilePadding * 2
+
+        let baseTileW = Self.baseThumbSize.width + chromeW
+        let baseTileH = Self.baseThumbSize.height + chromeH
 
         let maxColsAtFull = max(1, Int(floor((maxPanelW - Self.outerPadding * 2 + Self.baseTileSpacing) / (baseTileW + Self.baseTileSpacing))))
         var cols = min(windows.count, maxColsAtFull)
@@ -270,25 +325,24 @@ final class SwitcherPanel: NSPanel {
         var scaleFactor: CGFloat = 1.0
         let rawH = CGFloat(rows) * baseTileH + CGFloat(max(0, rows - 1)) * Self.baseTileSpacing + Self.outerPadding * 2
         if rawH > maxPanelH {
-            let needed = (maxPanelH - Self.outerPadding * 2) / (rawH - Self.outerPadding * 2)
-            scaleFactor = max(0.5, needed)
+            let availableForThumbs = maxPanelH - Self.outerPadding * 2 - CGFloat(rows) * chromeH - CGFloat(max(0, rows - 1)) * Self.baseTileSpacing
+            let needed = availableForThumbs / (CGFloat(rows) * Self.baseThumbSize.height)
+            scaleFactor = max(0.5, min(1.0, needed))
 
-            let scaledTileW = baseTileW * scaleFactor
-            let scaledSpacing = Self.baseTileSpacing * scaleFactor
-            let maxColsScaled = max(1, Int(floor((maxPanelW - Self.outerPadding * 2 + scaledSpacing) / (scaledTileW + scaledSpacing))))
+            let scaledTileW = Self.baseThumbSize.width * scaleFactor + chromeW
+            let maxColsScaled = max(1, Int(floor((maxPanelW - Self.outerPadding * 2 + Self.baseTileSpacing) / (scaledTileW + Self.baseTileSpacing))))
             cols = min(windows.count, maxColsScaled)
             rows = Int(ceil(Double(windows.count) / Double(cols)))
         }
 
-        let tileW = (baseTileW * scaleFactor).rounded()
-        let tileH = (baseTileH * scaleFactor).rounded()
-        let spacing = (Self.baseTileSpacing * scaleFactor).rounded()
+        let thumbW = (Self.baseThumbSize.width * scaleFactor).rounded()
+        let thumbH = (Self.baseThumbSize.height * scaleFactor).rounded()
+        let tileW = thumbW + chromeW
+        let tileH = thumbH + chromeH
+        let spacing = Self.baseTileSpacing
 
         currentColumns = cols
-        currentThumbPointSize = CGSize(
-            width: Self.baseThumbSize.width * scaleFactor,
-            height: Self.baseThumbSize.height * scaleFactor
-        )
+        currentThumbPointSize = CGSize(width: thumbW, height: thumbH)
 
         let panelW = CGFloat(cols) * tileW + CGFloat(max(0, cols - 1)) * spacing + Self.outerPadding * 2
         let panelH = CGFloat(rows) * tileH + CGFloat(max(0, rows - 1)) * spacing + Self.outerPadding * 2
@@ -302,7 +356,6 @@ final class SwitcherPanel: NSPanel {
             let row = i / cols
             let col = i % cols
 
-            // Center the last row if it has fewer items than cols
             let itemsInRow = (row == rows - 1) ? (windows.count - row * cols) : cols
             let rowWidth = CGFloat(itemsInRow) * tileW + CGFloat(max(0, itemsInRow - 1)) * spacing
             let rowStartX = ((panelW - rowWidth) / 2).rounded()

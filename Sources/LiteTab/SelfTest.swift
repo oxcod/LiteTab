@@ -32,6 +32,7 @@ enum SelfTest {
 
         let thumbService = ThumbnailService()
         var captured: [CGWindowID: CGImage] = [:]
+        var rejected = Set<CGWindowID>()
         let tCap = CFAbsoluteTimeGetCurrent()
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             thumbService.refresh(
@@ -41,13 +42,16 @@ enum SelfTest {
                 onImage: { wid, img in
                     captured[wid] = img
                 },
+                onRejected: { wid in
+                    rejected.insert(wid)
+                },
                 onFinished: {
                     cont.resume()
                 }
             )
         }
         let capMs = (CFAbsoluteTimeGetCurrent() - tCap) * 1000.0
-        print(String(format: "Thumbnail capture total: %d/%d captured in %.2f ms", captured.count, fastWindows.count, capMs))
+        print(String(format: "Thumbnail capture total: %d/%d captured (%d rejected) in %.2f ms", captured.count, fastWindows.count, rejected.count, capMs))
 
         var blankCount = 0
         for win in fastWindows {
@@ -55,6 +59,8 @@ enum SelfTest {
                 let blank = isBlankImage(img)
                 if blank { blankCount += 1 }
                 print("  [wid=\(win.id)] \(win.appName) | \"\(win.title)\" -> \(img.width)x\(img.height) blank=\(blank)")
+            } else if rejected.contains(win.id) {
+                print("  [wid=\(win.id)] \(win.appName) | \"\(win.title)\" -> TILTED/rejected (Stage Manager)")
             } else {
                 print("  [wid=\(win.id)] \(win.appName) | \"\(win.title)\" -> FAILED")
             }
@@ -70,6 +76,7 @@ enum SelfTest {
             print("Current RSS: unavailable")
         }
         print("Blank thumbnails: \(blankCount)/\(captured.count)")
+        print("Rejected (tilted): \(rejected.count)")
         print("=== SelfTest Done ===")
         fflush(stdout)
     }
